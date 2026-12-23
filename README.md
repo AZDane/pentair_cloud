@@ -1,60 +1,24 @@
-# pentair_cloud
+# Pentair Cloud for Home Assistant
 
-This integration works with Home Assistant 2024 and later — pump programs are exposed as switch entities (not lights), which satisfies HA's `supported_color_modes` requirement and also works correctly with HomeKit Bridge and other automations.
+Experimental fork of [SPD13/pentair_cloud](https://github.com/SPD13/pentair_cloud) for the IntelliFlo3 (IF31). This uses Pentair's unofficial cloud API over the internet. It does not communicate over RS-485. Tested offline against Home Assistant Core 2026.2.3 with simulated responses. Live sign-in and pump commands still require verification.
 
-Homeassistant Pentair cloud custom integration.
-Supports the Pentair IntelliFlo 3 VS Pump with the Wifi module. This integration creates a **switch** for each of the programs you have configured in your Pentair Home App, plus a set of **sensors** for live pump telemetry. You can use this to:
-- Start/Stop a program
-- Know when a program is running
-- Monitor live power, speed, flow and pressure
-- React to pump alarms and connectivity loss
+## Install or update
 
-Data is pulled from the Pentair Web service used by the Pentair Home App.
-Note: This project is not associated with or endorsed by Pentair.
+1. Back up Home Assistant and disable automations that operate the pump during testing.
+2. Copy the entire `custom_components/pentair_cloud` folder into `/config/custom_components/`, replacing the upstream folder if present. Both use the same domain. Keep only one copy and avoid automatic updates from the original repository.
+3. Restart Home Assistant. Under Settings → Devices & services, add PentairCloud if it isn't configured. Sign in with the Pentair Home account. Existing UI entries migrate after successful sign-in.
+4. Compare connectivity, program and telemetry with Pentair Home. With the pool equipment ready for normal operation, supervise a start and stop from the pad and verify both in Pentair Home and at the pump before enabling automations. Keep local controls accessible.
 
-Example Scenario: I have a Program in my Pentair Home App for when I want to run my pool cleaner. My pool cleaner is connected to a sonoff relay. Using this integration, I can detect when the pump is running the "cleaner program" and turn on the pool cleaner.
+## Controls and feedback
 
-## Entities
+Each enabled program (1–8) has a switch. Turn it on to select it directly, including while a different program is running. Turn off the active program to request a stop. Starts are limited to one per pump every 30 seconds and require a successful poll with online status. Stops bypass the start cooldown. Reload the integration after adding new programs.
 
-For every compatible pump (`IF31` / IntelliFlo3 VSF) the integration creates:
+One shared poll runs every minute. Pending commands trigger additional checks beginning after five seconds. Switches show unknown during confirmation. The pump-wide `command_status` attribute shows pending, uncertain after a write error, reported when online cloud data matches, or unconfirmed on a successful mismatched poll after 30 seconds. Failed polls make entities unavailable. Writes are never automatically retried. A failed second request can leave a partially applied change. Check the pump before trying again.
 
-**Switches** — one per configured program: start/stop the program and see whether it is currently running.
+Sensors include watts, speed (%), estimated flow (GPM), pressure (psi), alarm code, alarm and connectivity. Cloud reports can be delayed. A selected program does not prove water flow. Keep independent local flow interlocks for heaters and chemical dosing.
 
-**Sensors** — live telemetry, refreshed on each poll (~60s):
+## Credentials and testing
 
-| Entity | Unit | Source field | Notes |
-|--------|------|--------------|-------|
-| Power | W | `s18` | Current power draw (feeds the Energy dashboard) |
-| Speed | % | `s19` | Current motor speed (of max RPM) |
-| Flow | gal/min | `s26` | Current estimated flow (GPM) |
-| Pressure | psi | `s17` | Current pressure |
-| Alarm code | — | `s20` | Numeric fault bitfield (`0` = no fault), diagnostic |
+The config entry stores a username and Cognito refresh token. Treat the token as a password. Protect Home Assistant storage and backups. Older backups may still hold the original password. Sign in again when prompted. Avoid verbose AWS or HTTP debug logging.
 
-**Binary sensors:**
-
-| Entity | Device class | Source | Notes |
-|--------|--------------|--------|-------|
-| Alarm | problem | `alarm` flag / `s20` | On when the pump reports an alarm; `alarm_code` is exposed as an attribute |
-| Connectivity | connectivity | `online` flag | On when the pump is reachable, diagnostic |
-
-> Note: the Pentair cloud API only exposes the *current* alarm state — there is no
-> alert-history endpoint. To keep a history, use the Home Assistant logbook/history
-> of the Alarm sensor.
-## Installation with HACS
-
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg?style=for-the-badge)](https://github.com/custom-components/hacs)
-
-The simplest way to install this integration is with the Home Assistant Community Store (HACS). This is not (yet) part of the default store and will need to be added as a custom repository.
-
-Setting up a custom repository is done by:
-
-1. Go into HACS from the side bar.
-2. Click into Integrations.
-3. Click the 3-dot menu in the top right and select `Custom repositories`
-4. In the UI that opens, copy and paste the [url for this github repo](https://github.com/SPD13/pentair_cloud) into the `Add custom repository URL` field.
-5. Set the category to `Integration`.
-6. Click the `Add` button. Further configuration is done within the Integrations configuration in Home Assistant. You may need to restart home assistant and clear your browser cache before it appears, try ctrl+shift+r if you don't see it in the configuration list.
-
-## Manual Installation
-
-If you don't want to use HACS or just prefer manual installs, you can install this like any other custom component. Just merge the `custom_components` folder with the one in your Home Assistant config folder and you may need to manually install the `pycognito` and `requests-aws4auth` library.
+With Home Assistant Core and the dependencies in manifest.json installed, run `python -m unittest discover -s tests -v`. The tests use no real credentials or hardware.
