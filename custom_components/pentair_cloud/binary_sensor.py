@@ -3,29 +3,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Callable
-import logging
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.config_entries import ConfigEntry
+from . import PumpEntity
+from .pentaircloud import Pump
 
-from .const import DOMAIN, DEBUG_INFO
-from .pentaircloud import PentairCloudHub, PentairDevice
-
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
 class PentairBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Describes a Pentair binary sensor and how to read its state."""
 
-    value_fn: Callable[[PentairDevice], bool | None]
+    value_fn: Callable[[Pump], bool | None]
 
 
 BINARY_SENSOR_TYPES: tuple[PentairBinarySensorEntityDescription, ...] = (
@@ -49,75 +44,34 @@ BINARY_SENSOR_TYPES: tuple[PentairBinarySensorEntityDescription, ...] = (
 )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
-):
-    hub = hass.data[DOMAIN][config_entry.entry_id]["pentair_cloud_hub"]
-    devices: list[PentairDevice] = await hass.async_add_executor_job(hub.get_devices)
-    entities = []
-    for device in devices:
-        for description in BINARY_SENSOR_TYPES:
-            entities.append(
-                PentairCloudBinarySensor(_LOGGER, hub, device, description)
-            )
-    async_add_entities(entities)
+async def async_setup_entry(hass, entry, async_add_entities):
+    coordinator = entry.runtime_data
+    async_add_entities(
+        PentairCloudBinarySensor(coordinator, key, description)
+        for key in coordinator.data
+        for description in BINARY_SENSOR_TYPES
+    )
 
 
-class PentairCloudBinarySensor(BinarySensorEntity):
-
-    entity_description: PentairBinarySensorEntityDescription
-
-    def __init__(
-        self,
-        LOGGER,
-        hub: PentairCloudHub,
-        pentair_device: PentairDevice,
-        description: PentairBinarySensorEntityDescription,
-    ) -> None:
-        self.LOGGER = LOGGER
-        self.hub = hub
-        self.pentair_device = pentair_device
+class PentairCloudBinarySensor(PumpEntity, BinarySensorEntity):
+    def __init__(self, coordinator, key, description):
+        super().__init__(coordinator, key, description.key, description.name)
         self.entity_description = description
-        self._attr_name = (
-            "Pentair " + pentair_device.nickname + " - " + description.name
-        )
-        if DEBUG_INFO:
-            self.LOGGER.info(
-                "Pentair Cloud Binary Sensor " + self._attr_name + " Configured"
-            )
 
     @property
-    def unique_id(self):
-        return (
-            "pentair_"
-            + self.pentair_device.pentair_device_id
-            + "_"
-            + self.entity_description.key
-        )
+    def is_on(self):
+        if self.available:
+            return self.entity_description.value_fn(self.pump)
+        return None
 
     @property
-    def device_info(self):
-        return {
-            "identifiers": {
-                (DOMAIN, "pentair_" + self.pentair_device.pentair_device_id)
-            },
-            "name": self.pentair_device.nickname,
-            "model": self.pentair_device.nickname,
-            "sw_version": "1.0",
-            "manufacturer": "Pentair",
-        }
-
-    @property
-    def is_on(self) -> bool | None:
-        return self.entity_description.value_fn(self.pentair_device)
+    def available(self):
+        if self.entity_description.key == "online":
+            return self.coordinator.last_update_success and self.pump is not None
+        return super().available
 
     @property
     def extra_state_attributes(self):
-        if self.entity_description.key == "alarm":
-            return {"alarm_code": self.pentair_device.alarm_code}
+        if self.available and self.entity_description.key == "alarm":
+            return {"alarm_code": self.pump.alarm_code}
         return None
-
-    def update(self) -> None:
-        self.hub.update_pentair_devices_status()
