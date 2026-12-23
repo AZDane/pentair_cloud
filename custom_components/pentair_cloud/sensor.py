@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Callable
-import logging
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -18,21 +17,17 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.config_entries import ConfigEntry
+from . import PumpEntity
+from .pentaircloud import Pump
 
-from .const import DOMAIN, DEBUG_INFO
-from .pentaircloud import PentairCloudHub, PentairDevice
-
-_LOGGER = logging.getLogger(__name__)
+PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
 class PentairSensorEntityDescription(SensorEntityDescription):
     """Describes a Pentair sensor and how to read its value from a device."""
 
-    value_fn: Callable[[PentairDevice], float | int | None]
+    value_fn: Callable[[Pump], float | int | None]
 
 
 SENSOR_TYPES: tuple[PentairSensorEntityDescription, ...] = (
@@ -78,65 +73,22 @@ SENSOR_TYPES: tuple[PentairSensorEntityDescription, ...] = (
 )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
-):
-    hub = hass.data[DOMAIN][config_entry.entry_id]["pentair_cloud_hub"]
-    devices: list[PentairDevice] = await hass.async_add_executor_job(hub.get_devices)
-    entities = []
-    for device in devices:
-        for description in SENSOR_TYPES:
-            entities.append(PentairCloudSensor(_LOGGER, hub, device, description))
-    async_add_entities(entities)
+async def async_setup_entry(hass, entry, async_add_entities):
+    coordinator = entry.runtime_data
+    async_add_entities(
+        PentairCloudSensor(coordinator, key, description)
+        for key in coordinator.data
+        for description in SENSOR_TYPES
+    )
 
 
-class PentairCloudSensor(SensorEntity):
-
-    entity_description: PentairSensorEntityDescription
-
-    def __init__(
-        self,
-        LOGGER,
-        hub: PentairCloudHub,
-        pentair_device: PentairDevice,
-        description: PentairSensorEntityDescription,
-    ) -> None:
-        self.LOGGER = LOGGER
-        self.hub = hub
-        self.pentair_device = pentair_device
+class PentairCloudSensor(PumpEntity, SensorEntity):
+    def __init__(self, coordinator, key, description):
+        super().__init__(coordinator, key, description.key, description.name)
         self.entity_description = description
-        self._attr_name = (
-            "Pentair " + pentair_device.nickname + " - " + description.name
-        )
-        if DEBUG_INFO:
-            self.LOGGER.info("Pentair Cloud Sensor " + self._attr_name + " Configured")
 
     @property
-    def unique_id(self):
-        return (
-            "pentair_"
-            + self.pentair_device.pentair_device_id
-            + "_"
-            + self.entity_description.key
-        )
-
-    @property
-    def device_info(self):
-        return {
-            "identifiers": {
-                (DOMAIN, "pentair_" + self.pentair_device.pentair_device_id)
-            },
-            "name": self.pentair_device.nickname,
-            "model": self.pentair_device.nickname,
-            "sw_version": "1.0",
-            "manufacturer": "Pentair",
-        }
-
-    @property
-    def native_value(self) -> float | int | None:
-        return self.entity_description.value_fn(self.pentair_device)
-
-    def update(self) -> None:
-        self.hub.update_pentair_devices_status()
+    def native_value(self):
+        if self.available:
+            return self.entity_description.value_fn(self.pump)
+        return None
