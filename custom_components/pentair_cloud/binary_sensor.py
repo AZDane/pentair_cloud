@@ -51,6 +51,22 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for key in coordinator.data
         for description in BINARY_SENSOR_TYPES
     )
+    async_add_entities(CommandPendingSensor(coordinator, key) for key in coordinator.data)
+
+
+class CommandPendingSensor(PumpEntity, BinarySensorEntity):
+    """Waiting for a poll to confirm the most recent request for this pump."""
+
+    def __init__(self, coordinator, key):
+        super().__init__(coordinator, key, "command_pending", "Command pending")
+
+    @property
+    def is_on(self):
+        return self.key in self.coordinator.pending
+
+    @property
+    def extra_state_attributes(self):
+        return self.coordinator.command_attributes(self.key)
 
 
 class PentairCloudBinarySensor(PumpEntity, BinarySensorEntity):

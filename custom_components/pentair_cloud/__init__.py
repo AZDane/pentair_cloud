@@ -38,6 +38,14 @@ class Coordinator(DataUpdateCoordinator):
             5, lambda: self.hass.async_create_task(self.async_request_refresh())
         )
 
+    def command_attributes(self, key):
+        """Describe the request separately from the last polled program."""
+        attrs = {"command_status": self.result.get(key, "idle")}
+        if pending := self.pending.get(key):
+            number, start, _ = pending
+            attrs.update(requested_program=number, requested_state="on" if start else "off")
+        return attrs
+
     async def _async_update_data(self):
         async with self.lock:
             try:
@@ -81,6 +89,7 @@ class Coordinator(DataUpdateCoordinator):
                 self.pending[key] = (number, start, monotonic() + 30)
             except Exception as err:
                 self.result[key] = "uncertain"
+                self.async_update_listeners()
                 if isinstance(err, AuthExpired):
                     self.config_entry.async_start_reauth(self.hass)
                 raise HomeAssistantError(

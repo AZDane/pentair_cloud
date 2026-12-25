@@ -80,6 +80,68 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for key in coordinator.data
         for description in SENSOR_TYPES
     )
+    async_add_entities(
+        sensor(coordinator, key)
+        for key in coordinator.data
+        for sensor in (ActiveProgramSensor, RequestedProgramSensor)
+    )
+
+
+def _program_label(pump: Pump, number: int) -> str:
+    """Keep the slot identifiable even if the program disappears during a write."""
+    program = pump.programs.get(number)
+    if program and program.name != str(number):
+        return f"P{number} - {program.name}"
+    return f"P{number}"
+
+
+class ActiveProgramSensor(PumpEntity, SensorEntity):
+    """One pump-wide observation so automations need not combine switch updates."""
+
+    def __init__(self, coordinator, key):
+        super().__init__(coordinator, key, "active_program", "Active program")
+
+    @property
+    def _active_number(self):
+        if not self.available:
+            return None
+        return next((n for n, p in self.pump.programs.items() if p.running), None)
+
+    @property
+    def native_value(self):
+        if not self.available or not self.pump.programs:
+            return None
+        if (number := self._active_number) is not None:
+            return _program_label(self.pump, number)
+        if any(p.running is None for p in self.pump.programs.values()):
+            return None
+        return "No active program"
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            **self.coordinator.command_attributes(self.key),
+            "program_number": self._active_number,
+        }
+
+
+class RequestedProgramSensor(PumpEntity, SensorEntity):
+    """Target of an outstanding start or stop, independent of pump feedback."""
+
+    def __init__(self, coordinator, key):
+        super().__init__(coordinator, key, "requested_program", "Requested program")
+
+    @property
+    def native_value(self):
+        if not self.available:
+            return None
+        if pending := self.coordinator.pending.get(self.key):
+            return _program_label(self.pump, pending[0])
+        return "No request"
+
+    @property
+    def extra_state_attributes(self):
+        return self.coordinator.command_attributes(self.key)
 
 
 class PentairCloudSensor(PumpEntity, SensorEntity):
