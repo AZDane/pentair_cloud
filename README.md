@@ -13,7 +13,29 @@ Experimental fork of [SPD13/pentair_cloud](https://github.com/SPD13/pentair_clou
 
 Each enabled program (1–8) has a switch. Turn it on to select it directly, including while a different program is running. Turn off the active program to request a stop. Starts are limited to one per pump every 30 seconds and require a successful poll with online status. Stops bypass the start cooldown. Reload the integration after adding new programs.
 
-One shared poll runs every minute. Pending commands trigger additional checks beginning after five seconds. Switches show unknown during confirmation. The pump-wide `command_status` attribute shows pending, uncertain after a write error, reported when online cloud data matches, or unconfirmed on a successful mismatched poll after 30 seconds. Failed polls make entities unavailable. Writes are never automatically retried. A failed second request can leave a partially applied change. Check the pump before trying again.
+All switches reflect the latest poll. Sending a command leaves their on/off states intact while Pentair processes it. For example, when P5 is running and you request P6, P5 stays on until a poll reports a change. Ending P6 may return directly to P5 if its schedule is still active. Missing program feedback still produces `unknown`, and an offline pump or failed poll makes program entities unavailable.
+
+Three read-only entities help automations track each pump independently.
+
+| Entity | Example during a switch from P5 to P6 |
+| --- | --- |
+| Active program | `P5 - Schedule` with `program_number: 5`. Shows `No active program` if all configured programs report off. |
+| Requested program | `P6 - Override` with `requested_program: 6` and `requested_state: on`. A stop targets the program being stopped with `requested_state: off`. Shows `No request` when clear. |
+| Command pending | On while waiting for a confirming poll, including after a write error. |
+
+One shared poll runs every minute. A command schedules extra checks beginning after five seconds. The switches and the three entities above share the pump's `command_status` attribute.
+
+| Status | Meaning |
+| --- | --- |
+| `idle` | No command issued since setup. |
+| `pending` | Waiting for a poll to confirm a request. |
+| `uncertain` | A write failed and the pump may have applied part of the change. |
+| `reported` | An online poll observed the requested program state. |
+| `unconfirmed` | A successful poll after the 30-second deadline could not confirm the request. |
+
+For automations, use Active program's numeric `program_number` and `command_status` together. After a start request, wait for `reported` and the expected number. A stop can be confirmed while another program is running. Command pending turning off alone can also mean a timeout. Use a bounded wait and check the pump if confirmation fails. Writes are never automatically retried.
+
+Command attributes can change without a program change. To trigger only on switch state changes, specify `to: "on"` or `to: "off"` in Home Assistant. For a handoff between programs, watch Active program instead of combining updates from several switches.
 
 Sensors include watts, speed (%), estimated flow (GPM), pressure (psi), alarm code, alarm and connectivity. Cloud reports can be delayed. A selected program does not prove water flow. Keep independent local flow interlocks for heaters and chemical dosing.
 

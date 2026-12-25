@@ -26,16 +26,14 @@ class PentairCloudSwitch(PumpEntity, SwitchEntity):
 
     @property
     def is_on(self):
-        if not self.available or self.key in self.coordinator.pending:
+        # A request changes command metadata, never the observed switch state.
+        if not self.available:
             return None
         return self.pump.programs[self.number].running
 
     @property
     def extra_state_attributes(self):
-        attrs = {"command_status": self.coordinator.result.get(self.key, "idle")}
-        if pending := self.coordinator.pending.get(self.key):
-            attrs.update(requested_program=pending[0], requested_state="on" if pending[1] else "off")
-        return attrs
+        return self.coordinator.command_attributes(self.key)
 
     async def async_turn_on(self, **kwargs):
         await self.coordinator.select_program(self.key, self.number, True)
